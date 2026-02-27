@@ -1,0 +1,1471 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Desert Combat Heavy Inertia Simulator</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #000; font-family: monospace; user-select: none; }
+        canvas { display: block; }
+        #blocker {
+            position: absolute; width: 100%; height: 100%;
+            background-color: rgba(0,0,0,0.85);
+            display: flex; flex-direction: column;
+            align-items: center; justify-content: center;
+            color: white; z-index: 10;
+        }
+        #instructions { text-align: center; }
+        h1 { font-family: sans-serif; color: #ffae42; letter-spacing: 2px; }
+        #hud {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            pointer-events: none; color: #0f0; z-index: 5;
+            text-shadow: 1px 1px 0 #000;
+        }
+        #pitch-ladder {
+            position: absolute; top: 50%; left: 50%;
+            width: 300px; height: 300px;
+            margin-left: -150px; margin-top: -150px;
+            transform-origin: center center;
+            transition: transform 0.05s linear;
+        }
+        .ladder-line {
+            position: absolute; left: 50%; width: 100px; height: 2px;
+            background: rgba(0,255,0,0.7); margin-left: -50px;
+        }
+        .ladder-line::before, .ladder-line::after {
+            content:''; position:absolute; width:10px; height:10px;
+            border-top:2px solid rgba(0,255,0,0.7);
+        }
+        .ladder-line::before { left:0; border-left:2px solid rgba(0,255,0,0.7); }
+        .ladder-line::after  { right:0; border-right:2px solid rgba(0,255,0,0.7); }
+        .ladder-text { position:absolute; right:-30px; top:-8px; font-size:12px; }
+        .crosshair {
+            position:absolute; top:50%; left:50%;
+            transform:translate(-50%,-50%);
+            width:40px; height:40px;
+            border:2px solid #0f0; border-radius:50%;
+            display:flex; align-items:center; justify-content:center;
+        }
+        .crosshair::after { content:'+'; font-size:20px; }
+        .instrument-panel {
+            position:absolute; bottom:30px; display:flex;
+            width:100%; justify-content:space-between; padding:0 50px;
+            box-sizing:border-box; font-size:24px; font-weight:bold;
+        }
+        .throttle-bar-container {
+            position:absolute; top:50%; left:50px;
+            transform:translateY(-50%); width:25px; height:250px;
+            border:2px solid #0f0; background:rgba(0,255,0,0.1);
+        }
+        #throttle-fill {
+            position:absolute; bottom:0; width:100%; height:20%;
+            background:rgba(0,255,0,0.7); transition:height 0.1s;
+        }
+        .throttle-mark { position:absolute; left:105%; font-size:12px; }
+        #weapon-hud {
+            position:absolute; bottom:80px; right:50px;
+            font-size:20px; font-weight:bold; text-align:right;
+        }
+        #weapon-name { font-size:26px; letter-spacing:3px; text-shadow:0 0 10px currentColor; }
+        #weapon-ammo { font-size:18px; margin-top:4px; }
+        #kill-counter {
+            position:absolute; top:20px; right:50px;
+            font-size:22px; font-weight:bold; color:#ff4444;
+            text-shadow:0 0 8px #ff0000;
+        }
+        #fire-flash {
+            position:absolute; top:0; left:0; width:100%; height:100%;
+            pointer-events:none; opacity:0;
+            background:radial-gradient(ellipse at center, rgba(255,100,0,0.18) 0%, transparent 70%);
+            transition:opacity 0.05s;
+        }
+        #crash-flash {
+            position:absolute; top:0; left:0; width:100%; height:100%;
+            pointer-events:none; opacity:0;
+            background:rgba(255,40,0,0.38);
+            transition:opacity 0.12s;
+        }
+    </style>
+</head>
+<body>
+<div id="blocker">
+    <div id="instructions">
+        <h1>CITY COMBAT — HEAVY INERTIA</h1>
+        <p style="font-size:1.2rem;color:#ccc;">Click to engage rotor</p>
+        <br/>
+        <table style="text-align:left;margin:0 auto;line-height:2.0;font-size:1.1rem;">
+            <tr><td style="padding-right:20px;color:#0f0;"><b>Mouse</b></td><td>Cyclic (Pitch &amp; Roll)</td></tr>
+            <tr><td style="color:#0f0;"><b>W / S</b></td><td>Collective (Lift Up / Down)</td></tr>
+            <tr><td style="color:#0f0;"><b>A / D</b></td><td>Tail Rotor (Yaw)</td></tr>
+            <tr><td style="color:#0f0;"><b>Left Click</b></td><td>Fire Weapon</td></tr>
+            <tr><td style="color:#0f0;"><b>1 / 2 or Scroll</b></td><td>Switch Weapon</td></tr>
+            <tr><td style="color:#ffff44;"><b>Shift</b></td><td>Afterburner — forward thrust boost</td></tr>
+            <tr><td style="color:#ff8844;"><b>Buildings</b></td><td>Are SOLID — navigate the skyline!</td></tr>
+            <tr><td style="color:#44ccff;"><b>V</b></td><td>Toggle 3rd Person / Cockpit View</td></tr>
+        </table>
+    </div>
+</div>
+
+<div id="hud">
+    <div id="pitch-ladder"></div>
+    <div class="crosshair"></div>
+    <div class="throttle-bar-container">
+        <div id="throttle-fill"></div>
+        <div class="throttle-mark" style="bottom:40%;color:#fff;font-weight:bold;">HOVER</div>
+    </div>
+    <div class="instrument-panel">
+        <div id="speedometer">SPD: 0</div>
+        <div id="altimeter">ALT: 0</div>
+    </div>
+    <div id="weapon-hud">
+        <div id="weapon-name" style="color:#ff6600;">&#9830; ROCKETS</div>
+        <div id="weapon-ammo">AMO: 12 / 12</div>
+    </div>
+    <div id="kill-counter">KILLS: 0</div>
+    <div id="fire-flash"></div>
+    <div id="crash-flash"></div>
+</div>
+
+<script type="module">
+import * as THREE from 'https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.module.min.js';
+
+// ═══════════════════════════════════════════════════════════
+// AUDIO ENGINE  (Web Audio API — fully procedural, no files)
+// ═══════════════════════════════════════════════════════════
+let audioCtx = null;
+let rotorGain = null;
+let rotorOscBase = null, rotorModOsc = null;
+let isGunLooping = false;
+let gunLoopId = null;
+
+function initAudio() {
+    if (audioCtx) return;
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+    // ── Rotor ──────────────────────────────────────────────
+    // Master gain for rotor chain
+    rotorGain = audioCtx.createGain();
+    rotorGain.gain.value = 0;
+    rotorGain.connect(audioCtx.destination);
+
+    // Lowpass shapes the "thwop thwop" body
+    const lpf = audioCtx.createBiquadFilter();
+    lpf.type = 'lowpass'; lpf.frequency.value = 350; lpf.Q.value = 1.5;
+    lpf.connect(rotorGain);
+
+    // Sawtooth at blade pass freq
+    rotorOscBase = audioCtx.createOscillator();
+    rotorOscBase.type = 'sawtooth';
+    rotorOscBase.frequency.value = 20;
+    const g1 = audioCtx.createGain(); g1.gain.value = 0.7;
+    rotorOscBase.connect(g1); g1.connect(lpf);
+
+    // AM modulator: creates rhythmic chop
+    rotorModOsc = audioCtx.createOscillator();
+    rotorModOsc.type = 'sine';
+    rotorModOsc.frequency.value = 18;
+    const modDepth = audioCtx.createGain(); modDepth.gain.value = 0.35;
+    rotorModOsc.connect(modDepth); modDepth.connect(g1.gain); // AM
+
+    // Mid overtone
+    const osc2 = audioCtx.createOscillator(); osc2.type = 'square'; osc2.frequency.value = 44;
+    const g2 = audioCtx.createGain(); g2.gain.value = 0.06;
+    osc2.connect(g2); g2.connect(lpf);
+
+    // Turbine whine
+    const osc3 = audioCtx.createOscillator(); osc3.type = 'sawtooth'; osc3.frequency.value = 280;
+    const g3 = audioCtx.createGain(); g3.gain.value = 0.025;
+    osc3.connect(g3); g3.connect(rotorGain); // bypass lpf for whine
+
+    rotorOscBase.start(); rotorModOsc.start(); osc2.start(); osc3.start();
+}
+
+function updateRotorSound(rpm, col) {
+    if (!audioCtx) return;
+    const t = audioCtx.currentTime;
+    // Pitch rises with RPM (slow spool-up / spool-down feel)
+    const f = 14 + rpm * 12;
+    rotorOscBase.frequency.setTargetAtTime(f, t, 0.15);
+    rotorModOsc.frequency.setTargetAtTime(f * 0.88, t, 0.15);
+    // Volume driven by RPM only — collective changes pitch/load, not master volume
+    // Keep it quiet: max ~0.18 at full RPM
+    const vol = rpm * rpm * 0.18;
+    rotorGain.gain.setTargetAtTime(vol, t, 0.20);
+    // Collective load: slight pitch droop when pulling collective (realistic rotor loading)
+    const loadedF = f * (1.0 - col * 0.06);
+    rotorOscBase.frequency.setTargetAtTime(loadedF, t, 0.08);
+}
+
+function noiseBuffer(dur, shape) {
+    // shape: function(t 0..1) -> amplitude multiplier
+    const sampleRate = audioCtx.sampleRate;
+    const n = Math.floor(sampleRate * dur);
+    const buf = audioCtx.createBuffer(1, n, sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * shape(i / n);
+    return buf;
+}
+
+function playRocketLaunch() {
+    if (!audioCtx) return;
+    const t = audioCtx.currentTime;
+    // Whoosh noise (decaying)
+    const src = audioCtx.createBufferSource();
+    src.buffer = noiseBuffer(0.28, x => Math.pow(1 - x, 1.0));
+    const bpf = audioCtx.createBiquadFilter(); bpf.type = 'bandpass'; bpf.frequency.value = 800; bpf.Q.value = 0.8;
+    const g = audioCtx.createGain(); g.gain.setValueAtTime(0.35, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
+    src.connect(bpf); bpf.connect(g); g.connect(audioCtx.destination); src.start(t);
+    // Bass pop
+    const osc = audioCtx.createOscillator(); osc.type = 'sine';
+    osc.frequency.setValueAtTime(110, t); osc.frequency.exponentialRampToValueAtTime(28, t + 0.18);
+    const og = audioCtx.createGain(); og.gain.setValueAtTime(0.28, t); og.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+    osc.connect(og); og.connect(audioCtx.destination); osc.start(t); osc.stop(t + 0.18);
+}
+
+function startGunLoop() {
+    if (!audioCtx || isGunLooping) return;
+    isGunLooping = true;
+    function tick() {
+        if (!isGunLooping) return;
+        const t = audioCtx.currentTime;
+        // Sharp crack + hiss
+        const src = audioCtx.createBufferSource();
+        src.buffer = noiseBuffer(0.045, x => Math.pow(1 - x, 2.5));
+        const hpf = audioCtx.createBiquadFilter(); hpf.type = 'highpass'; hpf.frequency.value = 1200;
+        const g = audioCtx.createGain(); g.gain.setValueAtTime(0.22, t);
+        src.connect(hpf); hpf.connect(g); g.connect(audioCtx.destination); src.start(t);
+        // Low pop
+        const osc = audioCtx.createOscillator(); osc.type = 'sine';
+        osc.frequency.setValueAtTime(90, t); osc.frequency.exponentialRampToValueAtTime(30, t + 0.03);
+        const og = audioCtx.createGain(); og.gain.setValueAtTime(0.12, t); og.gain.exponentialRampToValueAtTime(0.001, t + 0.03);
+        osc.connect(og); og.connect(audioCtx.destination); osc.start(t); osc.stop(t + 0.03);
+        gunLoopId = setTimeout(tick, 62);
+    }
+    tick();
+}
+
+function stopGunLoop() {
+    isGunLooping = false;
+    if (gunLoopId) { clearTimeout(gunLoopId); gunLoopId = null; }
+}
+
+let engineStarted = false; // tracks if startup sequence has played
+
+function playEngineStartup() {
+    if (!audioCtx) return;
+    const t = audioCtx.currentTime;
+    // Phase 1: whining spool-up turbine (0 → 1.4s)
+    const turbine = audioCtx.createOscillator();
+    turbine.type = 'sawtooth';
+    turbine.frequency.setValueAtTime(40, t);
+    turbine.frequency.exponentialRampToValueAtTime(320, t + 1.4);
+    const tGain = audioCtx.createGain();
+    tGain.gain.setValueAtTime(0.0, t);
+    tGain.gain.linearRampToValueAtTime(0.22, t + 0.3);
+    tGain.gain.linearRampToValueAtTime(0.18, t + 1.4);
+    tGain.gain.linearRampToValueAtTime(0.0, t + 1.8);
+    const tlpf = audioCtx.createBiquadFilter(); tlpf.type = 'lowpass'; tlpf.frequency.value = 600;
+    turbine.connect(tlpf); tlpf.connect(tGain); tGain.connect(audioCtx.destination);
+    turbine.start(t); turbine.stop(t + 1.9);
+    // Phase 2: rotor blades catching (thump burst at 1.0s)
+    for (let i = 0; i < 5; i++) {
+        const src = audioCtx.createBufferSource();
+        src.buffer = noiseBuffer(0.12, x => Math.pow(1 - x, 1.2));
+        const bpf = audioCtx.createBiquadFilter(); bpf.type = 'bandpass'; bpf.frequency.value = 120 + i*30; bpf.Q.value = 1.2;
+        const bg = audioCtx.createGain(); bg.gain.setValueAtTime(0.3 + i*0.05, t + 0.9 + i*0.16);
+        src.connect(bpf); bpf.connect(bg); bg.connect(audioCtx.destination);
+        src.start(t + 0.9 + i * 0.16);
+    }
+    // Phase 3: deep bass ignition boom at 1.6s
+    const boom = audioCtx.createOscillator(); boom.type = 'sine';
+    boom.frequency.setValueAtTime(55, t + 1.6); boom.frequency.exponentialRampToValueAtTime(28, t + 2.1);
+    const boomG = audioCtx.createGain(); boomG.gain.setValueAtTime(0.55, t + 1.6); boomG.gain.exponentialRampToValueAtTime(0.001, t + 2.3);
+    boom.connect(boomG); boomG.connect(audioCtx.destination); boom.start(t + 1.6); boom.stop(t + 2.4);
+}
+
+function playExplosion(big) {
+    if (!audioCtx) return;
+    const t = audioCtx.currentTime;
+    const dur = big ? 2.0 : 0.9;
+    // Noise burst
+    const src = audioCtx.createBufferSource();
+    src.buffer = noiseBuffer(dur, x => Math.pow(1 - x, big ? 0.6 : 1.0));
+    const lpf = audioCtx.createBiquadFilter(); lpf.type = 'lowpass'; lpf.frequency.value = big ? 900 : 550;
+    const g = audioCtx.createGain(); g.gain.setValueAtTime(big ? 0.55 : 0.28, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    src.connect(lpf); lpf.connect(g); g.connect(audioCtx.destination); src.start(t);
+    // Deep thud
+    const osc = audioCtx.createOscillator(); osc.type = 'sine';
+    osc.frequency.setValueAtTime(big ? 75 : 50, t); osc.frequency.exponentialRampToValueAtTime(18, t + 0.45);
+    const og = audioCtx.createGain(); og.gain.setValueAtTime(big ? 0.65 : 0.35, t); og.gain.exponentialRampToValueAtTime(0.001, t + 0.55);
+    osc.connect(og); og.connect(audioCtx.destination); osc.start(t); osc.stop(t + 0.55);
+}
+
+function playCrash(speedMag) {
+    if (!audioCtx) return;
+    const t = audioCtx.currentTime;
+    const intensity = Math.min(speedMag / 45, 1.0);
+    // Metallic crunch
+    const src = audioCtx.createBufferSource();
+    src.buffer = noiseBuffer(0.7, x => Math.pow(1 - x, 1.4));
+    const bpf = audioCtx.createBiquadFilter(); bpf.type = 'bandpass'; bpf.frequency.value = 2200; bpf.Q.value = 0.5;
+    const g = audioCtx.createGain(); g.gain.setValueAtTime(intensity * 0.4, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.7);
+    src.connect(bpf); bpf.connect(g); g.connect(audioCtx.destination); src.start(t);
+    // Low clunk
+    const osc = audioCtx.createOscillator(); osc.type = 'sine';
+    osc.frequency.setValueAtTime(200, t); osc.frequency.exponentialRampToValueAtTime(40, t + 0.08);
+    const og = audioCtx.createGain(); og.gain.setValueAtTime(intensity * 0.25, t); og.gain.exponentialRampToValueAtTime(0.001, t + 0.1);
+    osc.connect(og); og.connect(audioCtx.destination); osc.start(t); osc.stop(t + 0.1);
+}
+
+function playBulletHit() {
+    if (!audioCtx) return;
+    const t = audioCtx.currentTime;
+    const src = audioCtx.createBufferSource();
+    src.buffer = noiseBuffer(0.05, x => 1 - x);
+    const hpf = audioCtx.createBiquadFilter(); hpf.type = 'highpass'; hpf.frequency.value = 1800;
+    const g = audioCtx.createGain(); g.gain.setValueAtTime(0.22, t);
+    src.connect(hpf); hpf.connect(g); g.connect(audioCtx.destination); src.start(t);
+}
+
+// ═══════════════════════════════════════════════════════════
+// SCENE
+// ═══════════════════════════════════════════════════════════
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x7ab3d4);
+scene.fog = new THREE.FogExp2(0xb8c8d8, 0.0008);
+
+const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 5000);
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+renderer.setSize(window.innerWidth, window.innerHeight);
+document.body.appendChild(renderer.domElement);
+
+scene.add(new THREE.AmbientLight(0xffffff, 0.5));
+const dirLight = new THREE.DirectionalLight(0xffffe0, 0.8);
+dirLight.position.set(200, 500, 200);
+scene.add(dirLight);
+
+// Ground
+// Ground — paint roads directly into the texture to avoid z-fighting
+const texCanvas = document.createElement('canvas');
+texCanvas.width = 2048; texCanvas.height = 2048;
+const tctx = texCanvas.getContext('2d');
+
+// Base asphalt/concrete
+tctx.fillStyle = '#3d3d3d';
+tctx.fillRect(0, 0, 2048, 2048);
+
+// Asphalt noise
+for (let i = 0; i < 12000; i++) {
+    const v = Math.floor(Math.random()*18);
+    tctx.fillStyle = `rgb(${48+v},${48+v},${48+v})`;
+    tctx.fillRect(Math.random()*2048, Math.random()*2048, 2+Math.random()*3, 2+Math.random()*3);
+}
+
+// World is 20000x20000, texture is 2048x2048 → scale = 20000/2048 ≈ 9.765
+// But texture repeats at repeat.set(1,1), so 1 texel = world_size/texSize units
+// We'll use repeat=1 for the city area texture (no tiling) — covers full map
+// Actually keep repeat=1 so we can draw roads at correct UV positions
+
+const WORLD = 20000;
+function wx2uv(worldX) { return (worldX + WORLD/2) / WORLD; }  // -10000..10000 → 0..1
+function wz2uv(worldZ) { return (worldZ + WORLD/2) / WORLD; }
+function wToP(w) { return w / WORLD * 2048; } // world units to pixels
+
+// Paint large outer grass/dirt area
+tctx.fillStyle = '#4a5240';
+tctx.fillRect(0, 0, 2048, 2048);
+
+// Paint city base (grey concrete for city footprint ~5000 radius)
+const cx2 = 2048/2, cy2 = 2048/2;
+const cityR = wToP(5000);
+tctx.fillStyle = '#484848';
+tctx.beginPath();
+tctx.arc(cx2, cy2, cityR, 0, Math.PI*2);
+tctx.fill();
+
+// Asphalt noise overlay in city area
+for (let i = 0; i < 15000; i++) {
+    const v = Math.floor(Math.random()*15);
+    const px = cx2 + (Math.random()-0.5)*cityR*2;
+    const py = cy2 + (Math.random()-0.5)*cityR*2;
+    const d2 = (px-cx2)**2+(py-cy2)**2;
+    if (d2 < cityR*cityR) {
+        tctx.fillStyle = `rgb(${56+v},${56+v},${56+v})`;
+        tctx.fillRect(px, py, 2+Math.random()*3, 2+Math.random()*3);
+    }
+}
+
+// Spawn/landing pad area — flat open area outside city to NE
+const spawnWX = 3000, spawnWZ = -3000;
+const spawnPX = cx2 + wToP(spawnWX);
+const spawnPY = cy2 + wToP(spawnWZ);
+tctx.fillStyle = '#6a7040';
+tctx.beginPath();
+tctx.arc(spawnPX, spawnPY, wToP(400), 0, Math.PI*2);
+tctx.fill();
+// Helipad marker
+tctx.strokeStyle = '#ffffff';
+tctx.lineWidth = wToP(8);
+tctx.beginPath();
+tctx.arc(spawnPX, spawnPY, wToP(80), 0, Math.PI*2);
+tctx.stroke();
+tctx.fillStyle = '#ffffff';
+tctx.font = `bold ${wToP(120)}px sans-serif`;
+tctx.textAlign = 'center';
+tctx.textBaseline = 'middle';
+tctx.fillText('H', spawnPX, spawnPY);
+
+// Paint ROADS onto texture
+// Downtown avenues (along Z) 
+const DT_RANGE = 900, DT_BLOCK_W = 220, DT_BLOCK_D = 170;
+const STREET_WIDE = 80, STREET_MED = 55;
+const MC_BLOCK_W = 300, MC_BLOCK_D = 220, MC_MIN = 900, MC_MAX = 2400;
+
+tctx.fillStyle = '#1e1e1e'; // road color
+// Downtown avenues (X-axis, running Z direction)
+for (let ix = -DT_RANGE; ix <= DT_RANGE; ix += DT_BLOCK_W) {
+    const px = cx2 + wToP(ix) - wToP(STREET_WIDE/2);
+    tctx.fillRect(px, cy2 - wToP(DT_RANGE), wToP(STREET_WIDE), wToP(DT_RANGE*2));
+}
+// Downtown cross streets (Z-axis, running X direction)
+for (let iz = -DT_RANGE; iz <= DT_RANGE; iz += DT_BLOCK_D) {
+    const py = cy2 + wToP(iz) - wToP(STREET_WIDE/2);
+    tctx.fillRect(cx2 - wToP(DT_RANGE), py, wToP(DT_RANGE*2), wToP(STREET_WIDE));
+}
+// Mid-city avenues
+tctx.fillStyle = '#222222';
+for (let ix = -MC_MAX; ix <= MC_MAX; ix += MC_BLOCK_W) {
+    if (Math.abs(ix) < DT_RANGE) continue;
+    const px = cx2 + wToP(ix) - wToP(STREET_MED/2);
+    tctx.fillRect(px, cy2 - wToP(MC_MAX), wToP(STREET_MED), wToP(MC_MAX*2));
+}
+for (let iz = -MC_MAX; iz <= MC_MAX; iz += MC_BLOCK_D) {
+    if (Math.abs(iz) < DT_RANGE) continue;
+    const py = cy2 + wToP(iz) - wToP(STREET_MED/2);
+    tctx.fillRect(cx2 - wToP(MC_MAX), py, wToP(MC_MAX*2), wToP(STREET_MED));
+}
+// Sidewalks (slightly lighter strip alongside downtown roads)
+tctx.fillStyle = '#525252';
+const swW = 7;
+for (let ix = -DT_RANGE; ix <= DT_RANGE; ix += DT_BLOCK_W) {
+    for (const side of [-1,1]) {
+        const px = cx2 + wToP(ix) + wToP(side*(STREET_WIDE/2)) - (side>0?0:wToP(swW));
+        tctx.fillRect(px, cy2 - wToP(DT_RANGE), wToP(swW), wToP(DT_RANGE*2));
+    }
+}
+for (let iz = -DT_RANGE; iz <= DT_RANGE; iz += DT_BLOCK_D) {
+    for (const side of [-1,1]) {
+        const py = cy2 + wToP(iz) + wToP(side*(STREET_WIDE/2)) - (side>0?0:wToP(swW));
+        tctx.fillRect(cx2 - wToP(DT_RANGE), py, wToP(DT_RANGE*2), wToP(swW));
+    }
+}
+// Center line dashes
+tctx.fillStyle = '#eecc00';
+const dashLen = wToP(14), dashGap = wToP(28), dashW = wToP(1.5);
+for (let ix = -DT_RANGE; ix <= DT_RANGE; ix += DT_BLOCK_W) {
+    const px = cx2 + wToP(ix) - dashW/2;
+    for (let z = -DT_RANGE; z < DT_RANGE; z += 28) {
+        const py = cy2 + wToP(z);
+        tctx.fillRect(px, py, dashW, dashLen);
+    }
+}
+for (let iz = -DT_RANGE; iz <= DT_RANGE; iz += DT_BLOCK_D) {
+    const py = cy2 + wToP(iz) - dashW/2;
+    for (let x = -DT_RANGE; x < DT_RANGE; x += 28) {
+        const px = cx2 + wToP(x);
+        tctx.fillRect(px, py, dashLen, dashW);
+    }
+}
+const groundTex = new THREE.CanvasTexture(texCanvas);
+groundTex.wrapS = groundTex.wrapT = THREE.RepeatWrapping; groundTex.repeat.set(1, 1);
+const groundGeo = new THREE.PlaneGeometry(20000, 20000); groundGeo.rotateX(-Math.PI / 2);
+scene.add(new THREE.Mesh(groundGeo, new THREE.MeshLambertMaterial({ map: groundTex })));
+
+// ─── CITY LAYOUT ──────────────────────────────────────────
+const buildingColliders = [];
+const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+
+// Building material variants - expanded palette for more variety
+const bldMatColors = [
+    0x8a9aaa, 0x9aacb8, 0x7a8a96, 0xb0b8c0, 0xa0a8b0, 0x6a7a88, 0x909898, 0xc0b8a8,
+    0xcc8866, 0xaa7755, // brick/terra-cotta
+    0x88aa88, 0x99bb99, // greenish glass
+    0x6688aa, 0x7799bb, // blue glass towers
+    0xddcc99, 0xccbb88, // sandstone/cream
+    0x555566, 0x444455, // dark modern
+];
+const bldMats = bldMatColors.map(c => new THREE.MeshLambertMaterial({ color: c }));
+// A few glass/reflective materials for variety
+const glassMats = [
+    new THREE.MeshLambertMaterial({ color: 0x77aabb, transparent: true, opacity: 0.85 }),
+    new THREE.MeshLambertMaterial({ color: 0x88bbcc, transparent: true, opacity: 0.85 }),
+    new THREE.MeshLambertMaterial({ color: 0x6699aa, transparent: true, opacity: 0.85 }),
+];
+function randBldMat(h) {
+    // Tall buildings more likely to be glass/dark modern
+    if (h > 120 && Math.random() < 0.3) return glassMats[Math.floor(Math.random()*glassMats.length)];
+    if (h > 80 && Math.random() < 0.2) return bldMats[14 + Math.floor(Math.random()*2)]; // dark modern
+    return bldMats[Math.floor(Math.random()*bldMats.length)];
+}
+
+function placeBuilding(bx, bz, w, h, d) {
+    // Random shape variation: some buildings get setback upper floors
+    const hasSetback = h > 60 && Math.random() < 0.4;
+    const mesh = new THREE.Mesh(boxGeo, randBldMat(h));
+    mesh.scale.set(w, h, d);
+    mesh.position.set(bx, h/2, bz);
+    scene.add(mesh);
+    buildingColliders.push(new THREE.Box3(
+        new THREE.Vector3(bx - w/2, 0, bz - d/2),
+        new THREE.Vector3(bx + w/2, h, bz + d/2)
+    ));
+    // Setback upper section for variety
+    if (hasSetback) {
+        const sh = h * (0.25 + Math.random() * 0.35);
+        const sw = w * (0.55 + Math.random() * 0.2);
+        const sd = d * (0.55 + Math.random() * 0.2);
+        const topMesh = new THREE.Mesh(boxGeo, randBldMat(sh + h * 0.6));
+        topMesh.scale.set(sw, sh, sd);
+        topMesh.position.set(bx, h + sh/2, bz);
+        scene.add(topMesh);
+        buildingColliders.push(new THREE.Box3(
+            new THREE.Vector3(bx - sw/2, h, bz - sd/2),
+            new THREE.Vector3(bx + sw/2, h + sh, bz + sd/2)
+        ));
+    }
+    // Rooftop details on skyscrapers
+    const totalH = hasSetback ? h * 1.35 : h;
+    if (h > 80) {
+        const antenna = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.5, 0.5, totalH*0.15, 6),
+            new THREE.MeshLambertMaterial({ color: 0x444444 })
+        );
+        antenna.position.set(bx, totalH + totalH*0.075, bz);
+        scene.add(antenna);
+    }
+}
+
+// ── CITY ZONES — buildings only, roads baked into ground texture ──
+
+// Fill downtown blocks with skyscrapers
+for (let ix = -DT_RANGE; ix < DT_RANGE; ix += DT_BLOCK_W) {
+    for (let iz = -DT_RANGE; iz < DT_RANGE; iz += DT_BLOCK_D) {
+        const cx = ix + DT_BLOCK_W/2;
+        const cz = iz + DT_BLOCK_D/2;
+        const distFromCenter = Math.sqrt(cx*cx + cz*cz);
+        const isCore = distFromCenter < 350;
+        
+        // Pack each block with 2-6 buildings
+        const bldCount = isCore ? 4 + Math.floor(Math.random()*3) : 2 + Math.floor(Math.random()*3);
+        const usableW = DT_BLOCK_W - STREET_WIDE - 4;
+        const usableD = DT_BLOCK_D - STREET_WIDE - 4;
+        
+        if (bldCount === 1) {
+            const w = usableW * (0.6 + Math.random()*0.35);
+            const d = usableD * (0.6 + Math.random()*0.35);
+            const h = isCore ? 150 + Math.random()*250 : 60 + Math.random()*120;
+            placeBuilding(cx, cz, w, h, d);
+        } else {
+            // Subdivide block into sub-buildings
+            const cols = bldCount <= 3 ? 2 : 3;
+            const rows = Math.ceil(bldCount / cols);
+            const cellW = usableW / cols;
+            const cellD = usableD / rows;
+            let placed = 0;
+            for (let r = 0; r < rows && placed < bldCount; r++) {
+                for (let c = 0; c < cols && placed < bldCount; c++) {
+                    const bx = cx - usableW/2 + cellW*(c+0.5);
+                    const bz = cz - usableD/2 + cellD*(r+0.5);
+                    const pad = 3 + Math.random()*3;
+                    const bw = cellW - pad*2;
+                    const bd = cellD - pad*2;
+                    let bh;
+                    if (isCore) {
+                        bh = 120 + Math.random()*350; // massive downtown towers
+                    } else {
+                        bh = 40 + Math.random()*140;
+                    }
+                    if (bw > 5 && bd > 5) { placeBuilding(bx, bz, bw, bh, bd); placed++; }
+                }
+            }
+        }
+    }
+}
+
+// ── MID-CITY GRID ────────────────────────────────────────────
+
+// Fill mid-city blocks
+for (let ix = -MC_MAX; ix < MC_MAX; ix += MC_BLOCK_W) {
+    for (let iz = -MC_MAX; iz < MC_MAX; iz += MC_BLOCK_D) {
+        const cx = ix + MC_BLOCK_W/2;
+        const cz = iz + MC_BLOCK_D/2;
+        const dist = Math.sqrt(cx*cx + cz*cz);
+        if (dist < MC_MIN - 50 || dist > MC_MAX + 50) continue;
+        
+        const usableW = MC_BLOCK_W - STREET_MED - 4;
+        const usableD = MC_BLOCK_D - STREET_MED - 4;
+        const bldCount = 2 + Math.floor(Math.random()*3);
+        
+        const cols = bldCount <= 2 ? 2 : Math.ceil(bldCount/2);
+        const rows = Math.ceil(bldCount / cols);
+        const cellW = usableW / cols;
+        const cellD = usableD / rows;
+        let placed = 0;
+        for (let r = 0; r < rows && placed < bldCount; r++) {
+            for (let c = 0; c < cols && placed < bldCount; c++) {
+                const bx = cx - usableW/2 + cellW*(c+0.5);
+                const bz = cz - usableD/2 + cellD*(r+0.5);
+                const pad = 4 + Math.random()*4;
+                const bw = cellW - pad*2;
+                const bd = cellD - pad*2;
+                const bh = 15 + Math.random()*65;
+                if (bw > 5 && bd > 5) { placeBuilding(bx, bz, bw, bh, bd); placed++; }
+            }
+        }
+    }
+}
+
+// ── SUBURBS / OUTSKIRTS ──────────────────────────────────────
+// Sparse buildings, wider roads, bigger lots
+const SUB_BLOCK = 300;
+const SUB_MIN = 2200;
+const SUB_MAX = 4500;
+
+for (let ix = -SUB_MAX; ix <= SUB_MAX; ix += SUB_BLOCK) {
+    for (let iz = -SUB_MAX; iz <= SUB_MAX; iz += SUB_BLOCK) {
+        const cx = ix + SUB_BLOCK/2;
+        const cz = iz + SUB_BLOCK/2;
+        const dist = Math.sqrt(cx*cx + cz*cz);
+        if (dist < SUB_MIN || dist > SUB_MAX) continue;
+        if (Math.random() < 0.35) continue; // sparse
+        const w = 20 + Math.random()*30;
+        const h = 8 + Math.random()*20;
+        const d = 20 + Math.random()*30;
+        const jx = (Math.random()-0.5)*80;
+        const jz = (Math.random()-0.5)*80;
+        placeBuilding(cx+jx, cz+jz, w, h, d);
+    }
+}
+
+// ── STANDALONE LANDMARK SKYSCRAPERS ──────────────────────────
+// Tall isolated towers spread across mid-city and beyond
+const landmarks = [
+    // Mid-city standouts
+    { x:  620, z:  480, w: 28, h: 320, d: 28 },
+    { x: -550, z:  380, w: 22, h: 280, d: 22 },
+    { x:  480, z: -520, w: 30, h: 380, d: 24 },
+    { x: -620, z: -460, w: 26, h: 350, d: 26 },
+    { x:  160, z:  700, w: 24, h: 260, d: 24 },
+    { x: -200, z: -680, w: 20, h: 300, d: 20 },
+    // Mid-city ring
+    { x: 1100, z:  200, w: 32, h: 220, d: 28 },
+    { x:-1050, z:  350, w: 28, h: 240, d: 24 },
+    { x:  300, z: 1150, w: 30, h: 200, d: 26 },
+    { x: -400, z:-1100, w: 26, h: 210, d: 30 },
+    { x: 1200, z: -900, w: 24, h: 190, d: 24 },
+    { x: -980, z:  900, w: 28, h: 205, d: 22 },
+    // Outer isolated towers
+    { x: 1700, z:  600, w: 20, h: 160, d: 20 },
+    { x:-1600, z: -700, w: 18, h: 175, d: 18 },
+    { x:  800, z: 1800, w: 22, h: 145, d: 20 },
+    { x:-1800, z:  500, w: 20, h: 155, d: 20 },
+    { x: 1900, z:-1400, w: 18, h: 140, d: 18 },
+    { x: -600, z: 2000, w: 20, h: 130, d: 20 },
+];
+for (const L of landmarks) {
+    // Main tower
+    placeBuilding(L.x, L.z, L.w, L.h, L.d);
+    // Small podium/base at the foot
+    placeBuilding(L.x, L.z, L.w * 1.8, L.h * 0.08, L.d * 1.8);
+}
+
+
+const targets = [];
+const deadMat = new THREE.MeshLambertMaterial({ color: 0x333333 });
+
+function createTarget(x, z) {
+    const g = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.BoxGeometry(6, 2.5, 10), new THREE.MeshLambertMaterial({ color: 0x4a5e2a }));
+    body.position.y = 1.25;
+    const turret = new THREE.Mesh(new THREE.BoxGeometry(4, 2, 5), new THREE.MeshLambertMaterial({ color: 0x3a4e1a }));
+    turret.position.set(0, 3.5, -1);
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 6, 8), new THREE.MeshLambertMaterial({ color: 0x222222 }));
+    barrel.rotation.x = Math.PI / 2; barrel.position.set(0, 4.2, -5.5);
+    const markGeo = new THREE.PlaneGeometry(4, 4); markGeo.rotateX(-Math.PI / 2);
+    const mark = new THREE.Mesh(markGeo, new THREE.MeshLambertMaterial({ color: 0xcc2200 }));
+    mark.position.set(0, 3.6, 1);
+    g.add(body, turret, barrel, mark);
+    g.position.set(x, 0, z);
+    g.userData.alive = true;
+    g.userData.homeX = x;
+    g.userData.homeZ = z;
+    g.userData.roamRadius = 120 + Math.random() * 200;
+    g.userData.moving = false;
+    g.userData.moveDir = Math.random() * Math.PI * 2;
+    g.userData.moveTimer = Math.random() * 5; // stagger initial timers
+    scene.add(g); targets.push(g);
+}
+for (let i = 0; i < 20; i++) {
+    const a = (i / 20) * Math.PI * 2, d = 200 + Math.random() * 600;
+    createTarget(Math.cos(a) * d, Math.sin(a) * d);
+}
+
+// ─── ROAD NETWORK ─────────────────────────────────────────
+// Build list of road centre-lines so cars can follow them properly.
+// Roads run along X (constant Z) and along Z (constant X) at grid intersections.
+// We store each road as { axis:'x'|'z', coord, min, max } meaning:
+//   axis='x': road runs in X direction, centred at z=coord, from x=min to x=max
+//   axis='z': road runs in Z direction, centred at x=coord, from z=min to z=max
+
+const roadLines = [];
+
+// Downtown grid (STREET_WIDE roads)
+for (let ix = -DT_RANGE; ix <= DT_RANGE; ix += DT_BLOCK_W)
+    roadLines.push({ axis:'z', coord: ix, min: -DT_RANGE, max: DT_RANGE });
+for (let iz = -DT_RANGE; iz <= DT_RANGE; iz += DT_BLOCK_D)
+    roadLines.push({ axis:'x', coord: iz, min: -DT_RANGE, max: DT_RANGE });
+
+// Mid-city grid (STREET_MED roads)
+for (let ix = -MC_MAX; ix <= MC_MAX; ix += MC_BLOCK_W) {
+    if (Math.abs(ix) < DT_RANGE) continue;
+    roadLines.push({ axis:'z', coord: ix, min: -MC_MAX, max: MC_MAX });
+}
+for (let iz = -MC_MAX; iz <= MC_MAX; iz += MC_BLOCK_D) {
+    if (Math.abs(iz) < DT_RANGE) continue;
+    roadLines.push({ axis:'x', coord: iz, min: -MC_MAX, max: MC_MAX });
+}
+
+// Snap a position to its nearest road and return the road + lane offset
+function snapToRoad(x, z) {
+    let best = null, bestDist = Infinity;
+    for (const r of roadLines) {
+        const dist = r.axis === 'z' ? Math.abs(x - r.coord) : Math.abs(z - r.coord);
+        if (dist < bestDist) { bestDist = dist; best = r; }
+    }
+    return best;
+}
+
+// ─── MOVING CARS ──────────────────────────────────────────
+const cars = [];
+const CAR_COLORS = [0xcc3300, 0x2255cc, 0xddcc00, 0x228833, 0xcc8800, 0x882288];
+
+function createCar(roadLine, progress) {
+    const g = new THREE.Group();
+    const color = CAR_COLORS[Math.floor(Math.random() * CAR_COLORS.length)];
+    // Body
+    const bodyMesh = new THREE.Mesh(new THREE.BoxGeometry(3, 1.4, 6), new THREE.MeshLambertMaterial({ color }));
+    bodyMesh.position.y = 1.0;
+    // Cabin
+    const cabin = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.2, 3.2), new THREE.MeshLambertMaterial({ color: 0x222244 }));
+    cabin.position.set(0, 2.0, -0.3);
+    // Wheels (4)
+    const wheelMat = new THREE.MeshLambertMaterial({ color: 0x111111 });
+    const wheelGeo = new THREE.CylinderGeometry(0.55, 0.55, 0.6, 10);
+    [[-1.6, 0.55, 2], [1.6, 0.55, 2], [-1.6, 0.55, -2], [1.6, 0.55, -2]].forEach(([wx, wy, wz]) => {
+        const w = new THREE.Mesh(wheelGeo, wheelMat);
+        w.rotation.z = Math.PI / 2; w.position.set(wx, wy, wz);
+        g.add(w);
+    });
+    g.add(bodyMesh, cabin);
+
+    // Lane offset: cars keep to the right side of the road
+    const laneOffset = (Math.random() < 0.5 ? 1 : -1) * (8 + Math.random() * 6);
+    const dir = Math.random() < 0.5 ? 1 : -1; // travel direction along road
+    const speed = 18 + Math.random() * 22;
+
+    // Place on road
+    const t = progress; // 0..1 along road length
+    const roadLen = roadLine.max - roadLine.min;
+    const pos = roadLine.min + t * roadLen;
+    if (roadLine.axis === 'z') {
+        // road runs along Z, so car moves in Z, offset in X
+        g.position.set(roadLine.coord + laneOffset, 0, pos);
+        g.rotation.y = dir > 0 ? 0 : Math.PI;
+    } else {
+        // road runs along X, car moves in X, offset in Z
+        g.position.set(pos, 0, roadLine.coord + laneOffset);
+        g.rotation.y = dir > 0 ? Math.PI / 2 : -Math.PI / 2;
+    }
+
+    g.userData.alive = true;
+    g.userData.road = roadLine;
+    g.userData.laneOffset = laneOffset;
+    g.userData.dir = dir;
+    g.userData.speed = speed;
+    // At intersection, chance to turn onto a crossing road
+    g.userData.turnCooldown = 0;
+
+    scene.add(g);
+    cars.push(g);
+    return g;
+}
+
+// Spawn cars spread across road lines
+for (let i = 0; i < 50; i++) {
+    const road = roadLines[Math.floor(Math.random() * roadLines.length)];
+    createCar(road, Math.random());
+}
+
+// ─── HELICOPTER RIG ────────────────────────────────────────
+const heli = new THREE.Group();
+heli.position.set(3000, 2.0, -3000);
+scene.add(heli); heli.add(camera);
+
+// ── Cockpit interior geometry (1st person only) ──
+// Design goal: feel like you're inside a heli, but keep maximum downward/forward visibility
+const ckMat     = new THREE.MeshLambertMaterial({ color: 0x1a1a1a });
+const ckDarkMat = new THREE.MeshLambertMaterial({ color: 0x0d0d0d });
+const ckMedMat  = new THREE.MeshLambertMaterial({ color: 0x252520 });
+const cockpitParts = [];
+
+function addCkPart(mesh) { camera.add(mesh); cockpitParts.push(mesh); return mesh; }
+
+// ── Overhead arch / roof cross-beam (frames the sky, not the view ahead)
+const roofBar = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.08, 0.12), ckMat);
+roofBar.position.set(0, 0.72, -0.9); addCkPart(roofBar);
+
+// ── A-pillar left (front-left upright from dash to roof)
+const apL = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.9, 0.1), ckMat);
+apL.position.set(-1.35, 0.28, -1.45); apL.rotation.z = 0.18; addCkPart(apL);
+
+// ── A-pillar right
+const apR = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.9, 0.1), ckMat);
+apR.position.set(1.35, 0.28, -1.45); apR.rotation.z = -0.18; addCkPart(apR);
+
+// ── Instrument coaming — a narrow shelf at the very bottom of the viewport
+// Sits below the horizon so it only clips bottom ~8% of view
+const coaming = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.07, 0.55), ckMedMat);
+coaming.position.set(0, -0.68, -1.35); coaming.rotation.x = 0.22; addCkPart(coaming);
+
+// ── Small centre console bump (between pilot legs area, very low)
+const console_ = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.18, 0.45), ckDarkMat);
+console_.position.set(0, -0.76, -1.1); addCkPart(console_);
+
+// ── Left side console (door sill / collective area)
+const sideL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.32, 0.6), ckMat);
+sideL.position.set(-1.42, -0.56, -1.05); addCkPart(sideL);
+
+// ── Right side console
+const sideR = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.32, 0.6), ckMat);
+sideR.position.set(1.42, -0.56, -1.05); addCkPart(sideR);
+
+// ── Subtle glass tint panels (barely-there blue tinge at left/right edges)
+const glassMat = new THREE.MeshLambertMaterial({ color: 0x223344, transparent: true, opacity: 0.13, side: THREE.DoubleSide });
+const glassL = new THREE.Mesh(new THREE.PlaneGeometry(0.55, 1.05), glassMat);
+glassL.position.set(-1.25, 0.05, -1.5); glassL.rotation.y = 0.35; addCkPart(glassL);
+const glassR = new THREE.Mesh(new THREE.PlaneGeometry(0.55, 1.05), glassMat);
+glassR.position.set(1.25, 0.05, -1.5); glassR.rotation.y = -0.35; addCkPart(glassR);
+
+// ── Full helicopter body (visible in 3rd person) ──
+const heliBodyMat  = new THREE.MeshLambertMaterial({ color: 0x2a3a4a });
+const heliAccMat   = new THREE.MeshLambertMaterial({ color: 0x1a2a1a });
+const heliDarkMat  = new THREE.MeshLambertMaterial({ color: 0x111111 });
+const heliGlassMat = new THREE.MeshLambertMaterial({ color: 0x88aacc, transparent: true, opacity: 0.6 });
+
+// Fuselage
+const fuselage = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.2, 8), heliBodyMat);
+fuselage.position.set(0, 0, 0.5);
+heli.add(fuselage);
+
+// Nose bubble (glass)
+const nose = new THREE.Mesh(new THREE.SphereGeometry(1.6, 8, 6, 0, Math.PI*2, 0, Math.PI/2), heliGlassMat);
+nose.rotation.x = Math.PI; nose.position.set(0, 0.1, -3.8);
+heli.add(nose);
+
+// Tail boom
+const tailBoom = new THREE.Mesh(new THREE.BoxGeometry(1.0, 1.0, 7), heliBodyMat);
+tailBoom.position.set(0, 0.2, 6.5);
+heli.add(tailBoom);
+
+// Tail fin
+const tailFin = new THREE.Mesh(new THREE.BoxGeometry(0.2, 2.2, 2.0), heliBodyMat);
+tailFin.position.set(0, 1.2, 9.5);
+heli.add(tailFin);
+
+// Tail rotor hub
+const tailRotorHub = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.4, 6), heliDarkMat);
+tailRotorHub.rotation.z = Math.PI/2; tailRotorHub.position.set(0.7, 1.0, 10);
+heli.add(tailRotorHub);
+const tailBlades = new THREE.Mesh(new THREE.BoxGeometry(0.15, 3.5, 0.3), heliDarkMat);
+tailBlades.position.set(0, 0, 0); tailRotorHub.add(tailBlades);
+
+// Skids
+const skidMat = new THREE.MeshLambertMaterial({ color: 0x333333 });
+[[-1.6, 1.6]].forEach(() => {
+    [-1.6, 1.6].forEach(sx => {
+        const skid = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.2, 7), skidMat);
+        skid.position.set(sx, -1.3, 0.5); heli.add(skid);
+        // struts
+        [-2, 2].forEach(sz => {
+            const strut = new THREE.Mesh(new THREE.BoxGeometry(0.15, 1.1, 0.15), skidMat);
+            strut.position.set(sx, -0.8, sz); heli.add(strut);
+        });
+    });
+});
+
+// Engine housing on top
+const engine = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.8, 3.5), heliAccMat);
+engine.position.set(0, 1.4, 0.5); heli.add(engine);
+
+const rotorHub = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.5, 8), new THREE.MeshLambertMaterial({ color: 0x555555 }));
+rotorHub.position.set(0, 2.0, 0.5); heli.add(rotorHub);
+const blades = new THREE.Mesh(new THREE.BoxGeometry(16, 0.05, 0.5), new THREE.MeshLambertMaterial({ color: 0x111111 }));
+blades.position.set(0, 0.2, 0); rotorHub.add(blades);
+
+// Rocket pods
+const rpMat = new THREE.MeshLambertMaterial({ color: 0x444444 });
+['left','right'].forEach((side, idx) => {
+    const pod = new THREE.Group();
+    pod.add(new THREE.Mesh(new THREE.BoxGeometry(1.2, 1.0, 3), rpMat));
+    pod.position.set(idx === 0 ? -3.5 : 3.5, -0.8, 0.5);
+    heli.add(pod);
+});
+const gunB = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 4, 8), new THREE.MeshLambertMaterial({ color: 0x222222 }));
+gunB.rotation.x = Math.PI / 2; gunB.position.set(0, -1.2, -4); heli.add(gunB);
+
+// ── 3rd person camera state ──────────────────────────────────
+let isThirdPerson = false;
+const tpCamPos    = new THREE.Vector3(); // smoothed world position
+const tpCamTarget = new THREE.Vector3(); // smoothed look-at target
+// Desired offsets in heli-local space
+const TP_OFFSET = new THREE.Vector3(0, 8, 22);   // behind & above
+
+function setViewMode(thirdPerson) {
+    isThirdPerson = thirdPerson;
+    if (thirdPerson) {
+        // Detach camera from heli, add to scene
+        heli.remove(camera);
+        scene.add(camera);
+        // Seed smooth positions at current heli location
+        const wp = new THREE.Vector3();
+        heli.getWorldPosition(wp);
+        tpCamPos.copy(wp).add(TP_OFFSET.clone().applyQuaternion(heli.quaternion));
+        tpCamTarget.copy(wp);
+        // Hide cockpit geometry
+        cockpitParts.forEach(m => m.visible = false);
+        document.getElementById('hud').style.opacity = '0.45'; // dim but keep readable
+    } else {
+        // Re-attach camera to heli
+        scene.remove(camera);
+        heli.add(camera);
+        camera.position.set(0, 0, 0);
+        camera.quaternion.set(0, 0, 0, 1);
+        cockpitParts.forEach(m => m.visible = true);
+        document.getElementById('hud').style.opacity = '1';
+    }
+}
+
+const HELI_RADIUS = 5.0;
+const _cp = new THREE.Vector3(); // scratch
+
+// ─── WEAPONS ──────────────────────────────────────────────
+const WEAPONS = {
+    ROCKET: { name: '&#9830; ROCKETS',     maxAmmo: 12,  ammo: 12,  cooldown: 0.4,  color: '#ff6600' },
+    GUN:    { name: '&#9632; M134 MINIGUN', maxAmmo: 300, ammo: 300, cooldown: 0.06, color: '#00ffff' }
+};
+let currentWeapon = 'ROCKET';
+let fireCooldown = 0, isFirePressed = false, kills = 0;
+const projectiles = [], explosionParts = [], dustParts = [];
+
+function switchWeapon(w) {
+    stopGunLoop();
+    currentWeapon = w;
+    const el = document.getElementById('weapon-name');
+    el.innerHTML = WEAPONS[w].name; el.style.color = WEAPONS[w].color;
+    updateAmmoHUD();
+}
+function updateAmmoHUD() {
+    document.getElementById('weapon-ammo').textContent = `AMO: \u221E`;
+}
+
+const fireFlash = document.getElementById('fire-flash');
+const crashFlash = document.getElementById('crash-flash');
+let flashTimer = 0, crashFlashTimer = 0;
+
+function fireWeapon() {
+    const wep = WEAPONS[currentWeapon];
+    if (fireCooldown > 0) return;
+    fireCooldown = wep.cooldown;
+    fireFlash.style.opacity = '1'; flashTimer = 0.08;
+
+    const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(heli.quaternion);
+    const pos = heli.position.clone().add(dir.clone().multiplyScalar(6));
+
+    if (currentWeapon === 'ROCKET') {
+        playRocketLaunch();
+        const geo = new THREE.CylinderGeometry(0.15, 0.15, 1.2, 8); geo.rotateX(Math.PI / 2);
+        const mesh = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: 0xdddddd }));
+        mesh.position.copy(pos); mesh.quaternion.copy(heli.quaternion);
+        mesh.add(Object.assign(new THREE.PointLight(0xff6600, 2, 18)));
+        scene.add(mesh);
+        projectiles.push({ mesh, vel: dir.clone().multiplyScalar(185), type: 'ROCKET', life: 5 });
+    } else {
+        dir.x += (Math.random()-0.5)*0.022; dir.y += (Math.random()-0.5)*0.022; dir.normalize();
+        const mesh = new THREE.Mesh(new THREE.SphereGeometry(0.12, 5, 5), new THREE.MeshLambertMaterial({ color: 0xffff00 }));
+        mesh.position.copy(pos); scene.add(mesh);
+        projectiles.push({ mesh, vel: dir.clone().multiplyScalar(400), type: 'BULLET', life: 1.5 });
+    }
+}
+
+function createExplosion(pos, big) {
+    playExplosion(big);
+    const colors = [0xff4400, 0xff8800, 0xffcc00, 0xff2200, 0xdddddd];
+    for (let i = 0, n = big ? 80 : 20; i < n; i++) {
+        const mat = new THREE.MeshLambertMaterial({ color: colors[i%colors.length], transparent: true });
+        const mesh = new THREE.Mesh(new THREE.SphereGeometry(big ? 0.4+Math.random()*0.6 : 0.15+Math.random()*0.3, 4, 4), mat);
+        mesh.position.copy(pos);
+        const vel = new THREE.Vector3((Math.random()-0.5)*(big?50:15), Math.random()*(big?40:15)+5, (Math.random()-0.5)*(big?50:15));
+        scene.add(mesh);
+        explosionParts.push({ mesh, vel, life: big ? 1.5+Math.random() : 0.5+Math.random()*0.5, maxLife: big ? 2.5 : 1 });
+    }
+    const lt = new THREE.PointLight(0xff6600, big ? 8 : 3, big ? 60 : 25);
+    lt.position.copy(pos); scene.add(lt); setTimeout(() => scene.remove(lt), 300);
+}
+
+function createDust(pos, count, isGround) {
+    const cols = isGround ? [0x888888, 0x999999, 0xaaaaaa] : [0xaaaaaa, 0x888888];
+    for (let i = 0; i < count; i++) {
+        const sz = isGround ? 1+Math.random()*3 : 0.5+Math.random()*1.5;
+        const mat = new THREE.MeshLambertMaterial({ color: cols[Math.floor(Math.random()*cols.length)], transparent: true, opacity: 0.5+Math.random()*0.3 });
+        const mesh = new THREE.Mesh(new THREE.SphereGeometry(sz, 6, 6), mat);
+        mesh.position.copy(pos);
+        mesh.position.x += (Math.random()-0.5)*8; mesh.position.z += (Math.random()-0.5)*8; mesh.position.y += Math.random()*2;
+        const vel = new THREE.Vector3((Math.random()-0.5)*8, Math.random()*3+0.5, (Math.random()-0.5)*8);
+        scene.add(mesh);
+        dustParts.push({ mesh, vel, life: 1.5+Math.random()*1.5, maxLife: 3, grow: isGround });
+    }
+}
+
+// Rotor dust pool
+const rdPool = [];
+for (let i = 0; i < 50; i++) {
+    const mat = new THREE.MeshLambertMaterial({ color: 0x888888, transparent: true, opacity: 0 });
+    const mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 5, 5), mat);
+    scene.add(mesh);
+    rdPool.push({ mesh, active: false, vel: new THREE.Vector3(), life: 0, maxLife: 0, baseOp: 0 });
+}
+let rdTimer = 0;
+
+function spawnRotorDust(hp, intensity) {
+    const p = rdPool.find(x => !x.active); if (!p) return;
+    p.active = true;
+    const r = Math.random()*10, a = Math.random()*Math.PI*2;
+    p.mesh.position.set(hp.x + Math.cos(a)*r, 0.3+Math.random()*0.5, hp.z + Math.sin(a)*r);
+    p.vel.set(Math.cos(a+Math.PI/2)*(2+Math.random()*4)*intensity, 0.2+Math.random()*0.5, Math.sin(a+Math.PI/2)*(2+Math.random()*4)*intensity);
+    p.maxLife = 1+Math.random(); p.life = p.maxLife;
+    p.baseOp = 0.35*intensity + Math.random()*0.2;
+    const s = 1.5+Math.random()*2.5; p.mesh.scale.set(s, s*0.3, s);
+}
+
+function checkHits(proj) {
+    if (proj.mesh.position.y <= 0.5) {
+        if (proj.type === 'ROCKET') createExplosion(proj.mesh.position.clone(), true);
+        else createDust(proj.mesh.position.clone(), 4, true);
+        return true;
+    }
+    for (const t of targets) {
+        if (!t.userData.alive) continue;
+        if (t.position.distanceTo(proj.mesh.position) < (proj.type==='ROCKET' ? 12 : 7)) {
+            t.userData.alive = false; kills++;
+            document.getElementById('kill-counter').textContent = `KILLS: ${kills}`;
+            createExplosion(t.position.clone().add(new THREE.Vector3(0, 4, 0)), true);
+            t.traverse(c => { if (c.isMesh) c.material = deadMat.clone(); });
+            t.rotation.x = (Math.random()-0.5)*0.6; t.rotation.z = (Math.random()-0.5)*0.8;
+            return true;
+        }
+    }
+    // Building hits
+    for (const box of buildingColliders) {
+        if (box.containsPoint(proj.mesh.position)) {
+            if (proj.type === 'ROCKET') createExplosion(proj.mesh.position.clone(), true);
+            else { playBulletHit(); createDust(proj.mesh.position.clone(), 3, false); }
+            return true;
+        }
+    }
+    // Car hits
+    for (const car of cars) {
+        if (!car.userData.alive) continue;
+        if (car.position.distanceTo(proj.mesh.position) < (proj.type==='ROCKET' ? 10 : 5)) {
+            car.userData.alive = false; kills++;
+            document.getElementById('kill-counter').textContent = `KILLS: ${kills}`;
+            createExplosion(car.position.clone().add(new THREE.Vector3(0, 2, 0)), true);
+            car.traverse(c => { if (c.isMesh) c.material = deadMat.clone(); });
+            car.rotation.z = (Math.random()-0.5) * 1.2;
+            return true;
+        }
+    }
+    return false;
+}
+
+// ─── BUILDING COLLISION (sphere vs AABB) ──────────────────
+let lastCrashTime = 0;
+
+function resolveBuildings() {
+    for (const box of buildingColliders) {
+        box.clampPoint(heli.position, _cp);
+        const dx = heli.position.x - _cp.x;
+        const dy = heli.position.y - _cp.y;
+        const dz = heli.position.z - _cp.z;
+        const distSq = dx*dx + dy*dy + dz*dz;
+        if (distSq < HELI_RADIUS * HELI_RADIUS && distSq > 1e-4) {
+            const dist = Math.sqrt(distSq);
+            const pen = HELI_RADIUS - dist;
+            const nx = dx/dist, ny = dy/dist, nz = dz/dist;
+            // Push out
+            heli.position.x += nx * pen;
+            heli.position.y += ny * pen;
+            heli.position.z += nz * pen;
+            // Reflect + dampen
+            const vDotN = velocity.x*nx + velocity.y*ny + velocity.z*nz;
+            if (vDotN < 0) {
+                const spd = velocity.length();
+                const now = performance.now();
+                if (spd > 4 && now - lastCrashTime > 400) {
+                    lastCrashTime = now;
+                    playCrash(spd);
+                    crashFlash.style.opacity = '1'; crashFlashTimer = 0.18;
+                }
+                velocity.x -= 1.5 * vDotN * nx;
+                velocity.y -= 1.5 * vDotN * ny;
+                velocity.z -= 1.5 * vDotN * nz;
+                velocity.multiplyScalar(0.45);
+                angularVelocity.multiplyScalar(0.35);
+            }
+        }
+    }
+}
+
+// ─── PHYSICS ──────────────────────────────────────────────
+const velocity = new THREE.Vector3();
+const angularVelocity = new THREE.Vector3();
+let collective = 0, actualLift = 0, engineRPM = 0;
+const GRAVITY=20, MAX_LIFT=50;
+const DRAG_FORWARD=0.006, DRAG_LATERAL=0.18, DRAG_VERTICAL=0.28;
+const ANGULAR_DRAG=0.85, MOUSE_TORQUE=0.0016, YAW_TORQUE=1.8;
+// Ground effect: rotor cushion within ~2x rotor diameter above a surface
+const GE_HEIGHT = 28;   // world units — full effect at 0, zero at GE_HEIGHT
+const GE_MAX_LIFT = 14; // bonus lift at ground level (extra ~28% of MAX_LIFT)
+// Low-speed twitch: controls get jittery below this speed
+const TWITCH_SPD_THRESHOLD = 18; // speed units below which twitch kicks in
+const TWITCH_AMOUNT = 0.00045;   // random angular impulse magnitude per frame
+
+// ─── INPUT ────────────────────────────────────────────────
+const keys = { w:false, a:false, s:false, d:false, shift:false };
+let mouseDX=0, mouseDY=0, isLocked=false;
+
+document.addEventListener('keydown', e => {
+    const k = e.key.toLowerCase();
+    if (keys.hasOwnProperty(k)) {
+        // Startup sound: first time W is pressed
+        if (k === 'w' && !keys.w && !engineStarted && isLocked) {
+            engineStarted = true;
+            playEngineStartup();
+        }
+        keys[k] = true;
+    }
+    if (e.key === 'Shift') keys.shift = true;
+    if (e.key==='1') switchWeapon('ROCKET');
+    if (e.key==='2') switchWeapon('GUN');
+    if (k === 'v' && isLocked) setViewMode(!isThirdPerson);
+});
+document.addEventListener('keyup', e => {
+    const k=e.key.toLowerCase();
+    if(keys.hasOwnProperty(k)) keys[k]=false;
+    if (e.key === 'Shift') keys.shift = false;
+});
+document.addEventListener('mousemove', e => { if(isLocked){ mouseDX+=e.movementX; mouseDY+=e.movementY; } });
+document.addEventListener('mousedown', e => {
+    if (e.button===0 && isLocked) {
+        isFirePressed = true;
+        if (currentWeapon==='ROCKET') fireWeapon();
+        if (currentWeapon==='GUN') startGunLoop();
+    }
+});
+document.addEventListener('mouseup', e => {
+    if (e.button===0) { isFirePressed=false; stopGunLoop(); }
+});
+document.addEventListener('wheel', e => {
+    if (!isLocked) return;
+    switchWeapon(currentWeapon==='ROCKET'?'GUN':'ROCKET');
+});
+
+const blocker = document.getElementById('blocker');
+document.body.addEventListener('click', () => { initAudio(); document.body.requestPointerLock(); });
+document.addEventListener('pointerlockchange', () => {
+    isLocked = document.pointerLockElement === document.body;
+    blocker.style.display = isLocked ? 'none' : 'flex';
+    if (!isLocked) { keys.w=keys.a=keys.s=keys.d=false; isFirePressed=false; stopGunLoop(); }
+});
+
+// HUD pitch ladder
+const pitchLadder = document.getElementById('pitch-ladder');
+for (let i=-40; i<=40; i+=10) {
+    if (i===0) continue;
+    const line = document.createElement('div'); line.className='ladder-line';
+    line.style.top = `calc(50% - ${i*4}px)`;
+    const txt = document.createElement('div'); txt.className='ladder-text'; txt.innerText = i>0?`+${i}`:i;
+    line.appendChild(txt);
+    if (i<0) line.style.borderTop='2px dashed rgba(0,255,0,0.7)';
+    pitchLadder.appendChild(line);
+}
+
+// ─── GAME LOOP ─────────────────────────────────────────────
+const clock = new THREE.Clock();
+
+function animate() {
+    requestAnimationFrame(animate);
+    const dt = Math.min(clock.getDelta(), 0.05);
+
+    if (isLocked) {
+        // 1. ENGINE
+        engineRPM = Math.min(engineRPM + dt*0.4, 1.0);
+        rotorHub.rotateY(engineRPM * 30 * dt);
+        let tc = 0.1;
+        if (keys.w) tc=1.0; if (keys.s) tc=0.0;
+        const slewRate = keys.s ? 6.0 : 2.5;
+        collective += (tc - collective)*slewRate*dt;
+        actualLift = collective * MAX_LIFT * engineRPM;
+        updateRotorSound(engineRPM, collective);
+
+        // 2. ANGULAR — with low-speed twitchiness
+        const spd = velocity.length();
+        const twitchFactor = Math.max(0, 1.0 - spd / TWITCH_SPD_THRESHOLD);
+        // Only twitch when engine is running and collective is above idle
+        if (twitchFactor > 0 && engineRPM > 0.3 && collective > 0.05) {
+            const tw = twitchFactor * twitchFactor * TWITCH_AMOUNT * engineRPM;
+            angularVelocity.x += (Math.random() - 0.5) * tw;
+            angularVelocity.z += (Math.random() - 0.5) * tw;
+            angularVelocity.y += (Math.random() - 0.5) * tw * 0.4;
+        }
+        angularVelocity.x += mouseDY * MOUSE_TORQUE;
+        angularVelocity.z -= mouseDX * MOUSE_TORQUE;
+        mouseDX=0; mouseDY=0;
+        angularVelocity.y += ((keys.a?1:0)+(keys.d?-1:0)) * YAW_TORQUE * dt;
+        angularVelocity.multiplyScalar(Math.exp(-ANGULAR_DRAG*dt));
+        heli.rotateX(angularVelocity.x*dt);
+        heli.rotateY(angularVelocity.y*dt);
+        heli.rotateZ(angularVelocity.z*dt);
+        heli.quaternion.normalize();
+
+        // 3. LINEAR — with ground effect
+        const accel = new THREE.Vector3(0,-GRAVITY,0);
+        accel.add(new THREE.Vector3(0,actualLift,0).applyQuaternion(heli.quaternion));
+
+        // Ground effect: find closest surface below heli (ground or building top)
+        const groundY = 2.0;
+        let closestSurfaceY = groundY; // default = flat ground
+        // Check building tops: find any building the heli is roughly above
+        for (const box of buildingColliders) {
+            if (heli.position.x > box.min.x - 4 && heli.position.x < box.max.x + 4 &&
+                heli.position.z > box.min.z - 4 && heli.position.z < box.max.z + 4) {
+                if (box.max.y < heli.position.y) { // only tops below us
+                    closestSurfaceY = Math.max(closestSurfaceY, box.max.y);
+                }
+            }
+        }
+        const heightAboveSurface = heli.position.y - closestSurfaceY;
+        if (heightAboveSurface < GE_HEIGHT && heightAboveSurface > 0 && actualLift > 0) {
+            // Cushion is strongest near the surface, fades with height squared
+            const geFactor = Math.pow(1.0 - heightAboveSurface / GE_HEIGHT, 2);
+            const geBonus = GE_MAX_LIFT * geFactor * (collective * 0.8 + 0.2);
+            accel.y += geBonus;
+        }
+        // Shift: forward afterburner thrust in the direction the nose is pointing
+        if (keys.shift && engineRPM > 0.5) {
+            const boostDir = new THREE.Vector3(0, 0, -1).applyQuaternion(heli.quaternion);
+            accel.add(boostDir.multiplyScalar(55));
+        }
+        velocity.add(accel.clone().multiplyScalar(dt));
+        const lv = velocity.clone().applyQuaternion(heli.quaternion.clone().invert());
+        lv.x *= Math.exp(-DRAG_LATERAL*dt);
+        lv.y *= Math.exp(-DRAG_VERTICAL*dt);
+        lv.z *= Math.exp(-DRAG_FORWARD*dt);
+        velocity.copy(lv).applyQuaternion(heli.quaternion);
+        heli.position.add(velocity.clone().multiplyScalar(dt));
+
+        // 4. GROUND
+        if (heli.position.y < groundY) {
+            heli.position.y = groundY;
+            velocity.y = Math.max(0, velocity.y);
+            velocity.x *= Math.exp(-1.0*dt); velocity.z *= Math.exp(-1.0*dt);
+            angularVelocity.multiplyScalar(Math.exp(-4.0*dt));
+            const ce = new THREE.Euler().setFromQuaternion(heli.quaternion,'YXZ');
+            heli.quaternion.slerp(new THREE.Quaternion().setFromEuler(new THREE.Euler(0,ce.y,0,'YXZ')), 2.0*dt);
+        }
+
+        // 5. BUILDING COLLISION
+        resolveBuildings();
+
+        // 5b. UPDATE CARS — road-following
+        for (const car of cars) {
+            if (!car.userData.alive) continue;
+            const r = car.userData.road;
+            const spd = car.userData.speed * car.userData.dir;
+            car.userData.turnCooldown -= dt;
+
+            if (r.axis === 'z') {
+                car.position.z += spd * dt;
+                car.position.x = r.coord + car.userData.laneOffset;
+                // Reached end → reverse or pick new road
+                if (car.position.z > r.max - 10 || car.position.z < r.min + 10) {
+                    car.userData.dir *= -1;
+                    car.rotation.y += Math.PI;
+                }
+                // At a Z-intersecting X-road? Chance to turn
+                if (car.userData.turnCooldown <= 0) {
+                    for (const r2 of roadLines) {
+                        if (r2.axis === 'x' && Math.abs(car.position.z - r2.coord) < spd * dt * 2 + 5) {
+                            if (Math.random() < 0.12) {
+                                car.userData.road = r2;
+                                car.userData.laneOffset = (Math.random() < 0.5 ? 1 : -1) * (8 + Math.random() * 6);
+                                car.userData.dir = Math.random() < 0.5 ? 1 : -1;
+                                car.position.z = r2.coord;
+                                car.rotation.y = car.userData.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
+                                car.userData.turnCooldown = 3 + Math.random() * 5;
+                                break;
+                            }
+                        }
+                    }
+                }
+            } else {
+                car.position.x += spd * dt;
+                car.position.z = r.coord + car.userData.laneOffset;
+                if (car.position.x > r.max - 10 || car.position.x < r.min + 10) {
+                    car.userData.dir *= -1;
+                    car.rotation.y += Math.PI;
+                }
+                if (car.userData.turnCooldown <= 0) {
+                    for (const r2 of roadLines) {
+                        if (r2.axis === 'z' && Math.abs(car.position.x - r2.coord) < Math.abs(spd) * dt * 2 + 5) {
+                            if (Math.random() < 0.12) {
+                                car.userData.road = r2;
+                                car.userData.laneOffset = (Math.random() < 0.5 ? 1 : -1) * (8 + Math.random() * 6);
+                                car.userData.dir = Math.random() < 0.5 ? 1 : -1;
+                                car.position.x = r2.coord;
+                                car.rotation.y = car.userData.dir > 0 ? 0 : Math.PI;
+                                car.userData.turnCooldown = 3 + Math.random() * 5;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            car.position.y = 0;
+        }
+
+        // 5c. UPDATE TANKS — slow occasional movement on open ground
+        for (const tank of targets) {
+            if (!tank.userData.alive) continue;
+            tank.userData.moveTimer -= dt;
+            if (tank.userData.moveTimer <= 0) {
+                // Pick a new behaviour: idle or slow crawl
+                tank.userData.moving = Math.random() < 0.45;
+                tank.userData.moveDir = Math.random() * Math.PI * 2;
+                tank.userData.moveTimer = 4 + Math.random() * 8;
+            }
+            if (tank.userData.moving) {
+                const spd = 4 + Math.random() * 3; // very slow
+                tank.position.x += Math.sin(tank.userData.moveDir) * spd * dt;
+                tank.position.z += Math.cos(tank.userData.moveDir) * spd * dt;
+                tank.rotation.y = tank.userData.moveDir;
+                // Keep within a radius from spawn point
+                const dx = tank.position.x - tank.userData.homeX;
+                const dz = tank.position.z - tank.userData.homeZ;
+                if (Math.sqrt(dx*dx+dz*dz) > tank.userData.roamRadius) {
+                    // Turn back toward home
+                    tank.userData.moveDir = Math.atan2(-dx, -dz) + (Math.random()-0.5)*0.8;
+                }
+            }
+        }
+
+        // 6. ROTOR DUST
+        const altAG = heli.position.y - groundY;
+        const di = Math.max(0, 1.0 - altAG/25.0);
+        if (di>0 && engineRPM>0.3) {
+            rdTimer -= dt;
+            if (rdTimer <= 0) { for(let i=0;i<Math.ceil(di*3);i++) spawnRotorDust(heli.position, di); rdTimer=0.05; }
+        }
+        for (const p of rdPool) {
+            if (!p.active) continue;
+            p.life -= dt;
+            if (p.life<=0) { p.active=false; p.mesh.material.opacity=0; continue; }
+            const t = p.life/p.maxLife;
+            p.mesh.material.opacity = p.baseOp * t;
+            p.mesh.position.addScaledVector(p.vel, dt);
+            p.vel.multiplyScalar(0.93);
+            const sc = 1+(1-t)*3; p.mesh.scale.set(sc*2, sc*0.3, sc*2);
+        }
+
+        // 7. WEAPONS
+        fireCooldown = Math.max(0, fireCooldown-dt);
+        if (isFirePressed && currentWeapon==='GUN') fireWeapon();
+        flashTimer-=dt; if(flashTimer<=0) fireFlash.style.opacity='0';
+        crashFlashTimer-=dt; if(crashFlashTimer<=0) crashFlash.style.opacity='0';
+
+        // 8. PROJECTILES
+        for (let i=projectiles.length-1; i>=0; i--) {
+            const p=projectiles[i]; p.life-=dt;
+            if (p.type==='ROCKET') { p.vel.y-=4*dt; if(Math.random()<0.4) createDust(p.mesh.position.clone(),2,false); }
+            else p.vel.y -= 9.8*dt;
+            p.mesh.position.addScaledVector(p.vel, dt);
+            if (p.life<=0 || checkHits(p)) {
+                if (p.type==='ROCKET' && p.life>0) createExplosion(p.mesh.position.clone(), true);
+                scene.remove(p.mesh); projectiles.splice(i,1);
+            }
+        }
+
+        // 9. EXPLOSION PARTICLES
+        for (let i=explosionParts.length-1; i>=0; i--) {
+            const p=explosionParts[i]; p.life-=dt;
+            if(p.life<=0){scene.remove(p.mesh);explosionParts.splice(i,1);continue;}
+            p.vel.y-=20*dt; p.mesh.position.addScaledVector(p.vel,dt);
+            const t=p.life/p.maxLife; p.mesh.material.opacity=t; p.mesh.scale.setScalar(1+(1-t)*2);
+        }
+
+        // 10. DUST PARTICLES
+        for (let i=dustParts.length-1; i>=0; i--) {
+            const p=dustParts[i]; p.life-=dt;
+            if(p.life<=0){scene.remove(p.mesh);dustParts.splice(i,1);continue;}
+            p.mesh.position.addScaledVector(p.vel,dt); p.vel.multiplyScalar(0.95);
+            const t=p.life/p.maxLife; p.mesh.material.opacity=t*0.5;
+            if(p.grow) p.mesh.scale.setScalar(1+(1-t)*4);
+        }
+
+        // 11. HUD
+        const tf=document.getElementById('throttle-fill');
+        tf.style.height=`${collective*100}%`;
+        tf.style.background=collective>0.45?'rgba(0,255,0,0.7)':(collective<0.35?'rgba(255,0,0,0.7)':'rgba(255,255,0,0.7)');
+        document.getElementById('speedometer').innerText=`SPD: ${Math.round(velocity.length()*4)}`;
+        document.getElementById('altimeter').innerText=`ALT: ${Math.max(0,Math.round((heli.position.y-groundY)*3))}`;
+        const eu=new THREE.Euler().setFromQuaternion(heli.quaternion,'ZXY');
+        pitchLadder.style.transform=`rotate(${eu.z*(180/Math.PI)}deg) translateY(${eu.x*(180/Math.PI)*4}px)`;
+    }
+
+    // 12. 3RD PERSON CAMERA
+    if (isThirdPerson) {
+        // Desired camera world position: behind & above heli
+        const heliWP = new THREE.Vector3();
+        heli.getWorldPosition(heliWP);
+        const desiredPos = heliWP.clone().add(TP_OFFSET.clone().applyQuaternion(heli.quaternion));
+        const desiredTarget = heliWP.clone().add(new THREE.Vector3(0, 2, 0));
+        // Smooth follow
+        const lerpSpd = 1.0 - Math.exp(-8 * Math.min(0.05, Math.min(clock.getDelta ? 0.016 : 0.016, 0.05)));
+        tpCamPos.lerp(desiredPos, 0.12);
+        tpCamTarget.lerp(desiredTarget, 0.18);
+        camera.position.copy(tpCamPos);
+        camera.lookAt(tpCamTarget);
+    }
+
+    renderer.render(scene, camera);
+}
+
+window.addEventListener('resize', () => {
+    camera.aspect=window.innerWidth/window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth,window.innerHeight);
+});
+
+animate();
+</script>
+</body>
+</html>
